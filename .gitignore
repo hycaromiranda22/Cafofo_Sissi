@@ -1,0 +1,5 @@
+.streamlit/
+senha/
+*.json
+*.xlsx
+__pycache__/
