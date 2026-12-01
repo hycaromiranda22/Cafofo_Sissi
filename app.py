@@ -105,7 +105,7 @@ fds_atual_label = calcular_fds_referencia()
 col_titulo, col_modo, col_btn = st.columns([4.2, 1.5, 1.3])
 with col_titulo:
     st.title("🍔 Cafofo da Sissi — Estoque & Caixa")
-    st.caption(f"Ciclo atual: **{fds_atual_label}** | Operação Sex–Dom")
+    st.caption(f"Ciclo atual: **{fds_atual_label}** | Operação Sexta a Domingo")
 with col_modo:
     modo_celular = st.toggle(
         "📱 Modo Celular",
@@ -113,7 +113,7 @@ with col_modo:
         help="Oculta colunas secundárias nas tabelas para facilitar o uso na tela do celular.",
     )
 with col_btn:
-    if st.button("🔄 Atualizar", use_container_width=True):
+    if st.button("🔄 Atualizar Dados", use_container_width=True):
         limpar_cache()
         st.session_state["ajuste_reset"] += 1
         st.rerun()
@@ -142,7 +142,7 @@ aba1, aba2, aba3, aba4 = st.tabs(
     [
         "1️⃣ Lançar Vendas",
         "2️⃣ Lista de Compras",
-        "3️⃣ Entrada",
+        "3️⃣ Entrada de Mercadorias",
         "4️⃣ Estoque & Fornecedores",
     ]
 )
@@ -183,7 +183,7 @@ with aba1:
             cat_sel = st.selectbox("Filtrar Categoria", categorias, key="filtro_cat_vendas")
         with col_f2:
             busca_item = st.text_input(
-                "Buscar item",
+                "Buscar item do cardápio",
                 placeholder="Ex.: Bofa, Smash, Coca...",
                 key="busca_item_vendas",
             )
@@ -210,18 +210,26 @@ with aba1:
             use_container_width=True,
             disabled=["Codigo_Item", "Item_Cardapio", "Categoria_Venda", "Preco_Unit"],
             column_config={
-                "Codigo_Item": st.column_config.TextColumn("Cód.", width="small"),
+                "Codigo_Item": st.column_config.TextColumn(
+                    "Cód." if modo_celular else "Código", width="small"
+                ),
                 "Item_Cardapio": st.column_config.TextColumn(
-                    "Item", width="large"
+                    "Item" if modo_celular else "Item do Cardápio", width="large"
                 ),
                 "Categoria_Venda": st.column_config.TextColumn(
                     "Categoria", width="medium"
                 ),
                 "Preco_Unit": st.column_config.NumberColumn(
-                    "Preço", format="R$ %.2f", width="small"
+                    "Preço" if modo_celular else "Preço Unitário",
+                    format="R$ %.2f",
+                    width="small",
                 ),
                 "Qtd_Vendida": st.column_config.NumberColumn(
-                    "Qtd.", min_value=0, step=1, format="%d", width="small"
+                    "Qtd." if modo_celular else "Quantidade Vendida",
+                    min_value=0,
+                    step=1,
+                    format="%d",
+                    width="small",
                 ),
             },
             key=f"editor_vendas_{st.session_state['vendas_reset']}_{cat_sel}_{busca_item.strip()}",
@@ -323,15 +331,15 @@ with aba1:
         )
     with m2:
         st.metric(
-            label="📊 Total Acumulado",
+            label="📊 Faturamento Total Acumulado",
             value=formatar_brl(resumo_base["faturamento_total"]),
             delta=f"{resumo_base['qtd_total']} itens no histórico",
         )
     with m3:
         st.metric(
-            label="📈 Média por FDS",
+            label="📈 Média por Final de Semana",
             value=formatar_brl(resumo_base["media_por_fds"]),
-            delta=f"{len(resumo_base['lista_fds'])} FDS registrado(s)",
+            delta=f"{len(resumo_base['lista_fds'])} final(is) de semana registrado(s)",
         )
 
     opcoes_fds = ["Todos"] + list(reversed(resumo_base["lista_fds"]))
@@ -352,7 +360,7 @@ with aba1:
 
     col_cx1, col_cx2 = st.columns([1, 1.4])
     with col_cx1:
-        st.markdown("**Por Categoria**")
+        st.markdown("**Faturamento por Categoria**")
         df_cat_show = resumo_filt["df_categorias"].copy()
         if df_cat_show.empty:
             st.info("Nenhuma venda registrada neste período.")
@@ -365,14 +373,14 @@ with aba1:
                 use_container_width=True,
                 column_config={
                     "Categoria": st.column_config.TextColumn("Categoria"),
-                    "Qtd_Vendida": st.column_config.NumberColumn("Qtd."),
-                    "Faturamento": st.column_config.TextColumn("Total"),
-                    "Participacao": st.column_config.TextColumn("%"),
+                    "Qtd_Vendida": st.column_config.NumberColumn("Quantidade"),
+                    "Faturamento": st.column_config.TextColumn("Faturamento"),
+                    "Participacao": st.column_config.TextColumn("Participação"),
                 },
             )
 
     with col_cx2:
-        st.markdown("**Por Item do Cardápio**")
+        st.markdown("**Detalhamento por Item do Cardápio**")
         df_itens_show = resumo_filt["df_itens"].copy()
         if df_itens_show.empty:
             st.info("Nenhum item vendido neste período.")
@@ -391,8 +399,10 @@ with aba1:
                 column_config={
                     "Item": st.column_config.TextColumn("Item"),
                     "Categoria": st.column_config.TextColumn("Categoria"),
-                    "Preco_Unit": st.column_config.TextColumn("Unit."),
-                    "Qtd_Vendida": st.column_config.NumberColumn("Qtd."),
+                    "Preco_Unit": st.column_config.TextColumn("Preço Unitário"),
+                    "Qtd_Vendida": st.column_config.NumberColumn(
+                        "Qtd." if modo_celular else "Quantidade"
+                    ),
                     "Subtotal": st.column_config.TextColumn("Subtotal"),
                 },
             )
@@ -403,32 +413,42 @@ with aba1:
 with aba2:
     st.subheader("Planejamento de Compras (Quinta-feira)")
     st.caption(
-        "O estoque controla os bifes em unidades moldadas (80g), mas a compra já sai convertida em kg de carne moída."
+        "O estoque controla os bifes em unidades moldadas (80g), mas a sugestão de compra já sai convertida em quilos (kg) de carne moída."
     )
 
-    col_c1, col_c2, col_c3, col_c4 = st.columns(4)
+    col_c1, col_c2 = st.columns(2)
     with col_c1:
         qtd_fds = st.number_input(
-            "FDS a cobrir", min_value=1, max_value=6, value=1
+            "Quantos finais de semana deseja abastecer?",
+            min_value=1,
+            max_value=6,
+            value=1,
+            help="Define para quantos finais de semana (sexta a domingo) você está comprando mercadoria agora.",
         )
     with col_c2:
         janela_media = st.number_input(
-            "Base (últimos FDS)", min_value=1, max_value=12, value=4
+            "Calcular média com base nos últimos finais de semana",
+            min_value=1,
+            max_value=12,
+            value=4,
+            help="Quantidade de finais de semana passados usados para calcular o consumo médio de cada ingrediente.",
         )
+
+    col_c3, col_c4 = st.columns(2)
     with col_c3:
         lista_forn = ["Todos"] + sorted(
-            df_insumos["Fornecedor"]
-            .fillna("Sem Fornecedor")
-            .replace("", "Sem Fornecedor")
-            .unique()
-            .tolist()
+            [
+                str(x).strip() or "Sem Fornecedor"
+                for x in df_insumos["Fornecedor"].fillna("").unique().tolist()
+            ]
         )
-        forn_filtro = st.selectbox("Fornecedor", lista_forn)
+        lista_forn = list(dict.fromkeys(lista_forn))
+        forn_filtro = st.selectbox("Filtrar por Fornecedor", lista_forn)
     with col_c4:
         lista_cats_ins = ["Todas"] + sorted(
             df_insumos["Categoria"].astype(str).unique().tolist()
         )
-        cat_ins_filtro = st.selectbox("Categoria", lista_cats_ins)
+        cat_ins_filtro = st.selectbox("Filtrar por Categoria", lista_cats_ins)
 
     apenas_faltantes = st.checkbox(
         "Mostrar apenas itens que precisam comprar",
@@ -496,17 +516,26 @@ with aba2:
             "Observacao_Compra",
         ],
         column_config={
-            "Codigo": st.column_config.TextColumn("Cód.", width="small"),
+            "Codigo": st.column_config.TextColumn("Código", width="small"),
             "Insumo": st.column_config.TextColumn("Insumo", width="medium"),
             "Categoria": st.column_config.TextColumn("Categoria", width="small"),
             "Fornecedor": st.column_config.TextColumn("Fornecedor", width="medium"),
-            "Estoque_Atual": st.column_config.NumberColumn("Atual", width="small"),
-            "Un_Estoque": st.column_config.TextColumn("Un. Est.", width="small"),
-            "Media_FDS": st.column_config.NumberColumn("Média/FDS", width="small"),
-            "Qtd_Comprar": st.column_config.NumberColumn(
-                "Comprar", min_value=0.0, step=0.5, width="small"
+            "Estoque_Atual": st.column_config.NumberColumn(
+                "Atual" if modo_celular else "Estoque Atual", width="small"
             ),
-            "Un_Compra": st.column_config.TextColumn("Un.", width="small"),
+            "Un_Estoque": st.column_config.TextColumn("Unidade Estoque", width="small"),
+            "Media_FDS": st.column_config.NumberColumn(
+                "Consumo Médio / FDS", width="small"
+            ),
+            "Qtd_Comprar": st.column_config.NumberColumn(
+                "Comprar" if modo_celular else "Quantidade a Comprar",
+                min_value=0.0,
+                step=0.5,
+                width="small",
+            ),
+            "Un_Compra": st.column_config.TextColumn(
+                "Un." if modo_celular else "Unidade Compra", width="small"
+            ),
             "Observacao_Compra": st.column_config.TextColumn(
                 "Detalhamento", width="large"
             ),
@@ -560,7 +589,7 @@ with aba2:
         )
     with col_conv3:
         un_por_fardo = st.number_input(
-            "Unidades por fardo/pacote", min_value=2, value=12
+            "Unidades por fardo ou pacote", min_value=2, value=12
         )
 
     fardos_inteiros = qtd_total_un // un_por_fardo
@@ -568,7 +597,7 @@ with aba2:
     fardos_arredondados = math.ceil(qtd_total_un / un_por_fardo)
 
     st.success(
-        f"**Resultado:** **{fardos_inteiros} fardo(s)** + **{sobra_avulsa} un. avulsa(s)** "
+        f"**Resultado:** **{fardos_inteiros} fardo(s)** + **{sobra_avulsa} unidade(s) avulsa(s)** "
         f"*(ou **{fardos_arredondados} fardo(s) fechado(s)**)*."
     )
 
@@ -631,14 +660,23 @@ with aba3:
         use_container_width=True,
         disabled=["Codigo", "Insumo", "Categoria", "Unidade", "Estoque_Atual"],
         column_config={
-            "Codigo": st.column_config.TextColumn("Cód.", width="small"),
+            "Codigo": st.column_config.TextColumn(
+                "Cód." if modo_celular else "Código", width="small"
+            ),
             "Insumo": st.column_config.TextColumn("Insumo", width="medium"),
             "Categoria": st.column_config.TextColumn("Categoria", width="small"),
-            "Estoque_Atual": st.column_config.NumberColumn("Atual", width="small"),
-            "Qtd_Recebida": st.column_config.NumberColumn(
-                "Chegou", min_value=0.0, step=1.0, width="small"
+            "Estoque_Atual": st.column_config.NumberColumn(
+                "Atual" if modo_celular else "Estoque Atual", width="small"
             ),
-            "Unidade": st.column_config.TextColumn("Un.", width="small"),
+            "Qtd_Recebida": st.column_config.NumberColumn(
+                "Chegou" if modo_celular else "Quantidade Recebida",
+                min_value=0.0,
+                step=1.0,
+                width="small",
+            ),
+            "Unidade": st.column_config.TextColumn(
+                "Un." if modo_celular else "Unidade", width="small"
+            ),
         },
         key=f"editor_entrada_{st.session_state['entrada_reset']}_{busca_ent.strip()}",
     )
@@ -713,7 +751,7 @@ with aba4:
     col_esq, col_dir = st.columns([2, 1])
 
     with col_esq:
-        st.subheader("Ajuste Manual de Saldo, Mínimo e Ideal")
+        st.subheader("Ajuste Manual de Saldo, Estoque Mínimo e Ideal")
         st.caption(
             "Edite apenas as células necessárias. O sistema grava somente o que você alterou, sem apagar nem sobrescrever outros dados."
         )
@@ -760,21 +798,34 @@ with aba4:
                 "Unidade_Estoque",
             ],
             column_config={
-                "Codigo": st.column_config.TextColumn("Cód.", width="small"),
+                "Codigo": st.column_config.TextColumn(
+                    "Cód." if modo_celular else "Código", width="small"
+                ),
                 "Insumo": st.column_config.TextColumn("Insumo", width="medium"),
                 "Categoria": st.column_config.TextColumn("Categoria", width="small"),
                 "Fornecedor": st.column_config.SelectboxColumn(
                     "Fornecedor", options=lista_forn_tabela, width="medium"
                 ),
-                "Unidade_Estoque": st.column_config.TextColumn("Un.", width="small"),
+                "Unidade_Estoque": st.column_config.TextColumn(
+                    "Un." if modo_celular else "Unidade", width="small"
+                ),
                 "Estoque_Atual": st.column_config.NumberColumn(
-                    "Atual", min_value=0.0, step=0.5, width="small"
+                    "Atual" if modo_celular else "Estoque Atual",
+                    min_value=0.0,
+                    step=0.5,
+                    width="small",
                 ),
                 "Estoque_Minimo": st.column_config.NumberColumn(
-                    "Mínimo", min_value=0.0, step=0.5, width="small"
+                    "Mínimo" if modo_celular else "Estoque Mínimo",
+                    min_value=0.0,
+                    step=0.5,
+                    width="small",
                 ),
                 "Estoque_Ideal": st.column_config.NumberColumn(
-                    "Ideal", min_value=0.0, step=0.5, width="small"
+                    "Ideal" if modo_celular else "Estoque Ideal",
+                    min_value=0.0,
+                    step=0.5,
+                    width="small",
                 ),
             },
             key=f"editor_ajuste_{st.session_state['ajuste_reset']}",
