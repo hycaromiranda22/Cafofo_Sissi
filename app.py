@@ -1,6 +1,6 @@
 import math
 import streamlit as st
-from planilha_compras import calcular_sugestao_compras, gerar_excel_compras
+from planilha_compras import calcular_sugestao_compras, gerar_excel_compras, gerar_pdf_compras
 from sheets_db import (
     agora_brasilia,
     cadastrar_fornecedor,
@@ -545,20 +545,29 @@ with aba2:
 
     pedido_completo = df_sugestao.copy()
     if not pedido_editado_view.empty:
-        pedido_completo["Qtd_Comprar"] = pedido_editado_view["Qtd_Comprar"].values
+       pedido_completo["Qtd_Comprar"] = pedido_editado_view["Qtd_Comprar"].values
 
-    excel_bytes = gerar_excel_compras(pedido_completo, int(qtd_fds))
-    nome_arquivo = (
-        f"Lista_Compras_Cafofo_Sissi_{agora_brasilia().strftime('%Y%m%d_%H%M')}.xlsx"
-    )
+pdf_bytes = gerar_pdf_compras(pedido_completo, int(qtd_fds))
+excel_bytes = gerar_excel_compras(pedido_completo, int(qtd_fds))
+carimbo_data = agora_brasilia().strftime("%Y%m%d_%H%M")
 
+col_dl1, col_dl2 = st.columns(2)
+with col_dl1:
     st.download_button(
-        label="📥 Baixar Planilha de Compras (.xlsx)",
-        data=excel_bytes,
-        file_name=nome_arquivo,
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        label="📄 Baixar Lista de Compras (.pdf)",
+        data=pdf_bytes,
+        file_name=f"Lista_Compras_Cafofo_Sissi_{carimbo_data}.pdf",
+        mime="application/pdf",
         type="primary",
-        use_container_width=modo_celular,
+        use_container_width=True,
+    )
+with col_dl2:
+    st.download_button(
+        label="📥 Baixar Planilha (.xlsx)",
+        data=excel_bytes,
+        file_name=f"Lista_Compras_Cafofo_Sissi_{carimbo_data}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
     )
 
     st.divider()

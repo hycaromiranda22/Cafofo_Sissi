@@ -1,6 +1,7 @@
 from io import BytesIO
 import math
 import pandas as pd
+from fpdf import FPDF
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -36,7 +37,7 @@ def calcular_sugestao_compras(
 
     insumos = df_insumos.copy()
     for col in ["Peso_Unitario_Kg", "Estoque_Atual", "Estoque_Minimo", "Estoque_Ideal"]:
-        insumos[col] = insumos[col].apply(to_float)
+        insumos[col] = [to_float(v) for v in insumos[col]]
 
     insumos["Codigo_Str"] = insumos["Codigo"].astype(str).str.strip()
     consumo_medio_map: dict[str, float] = {}
@@ -44,8 +45,8 @@ def calcular_sugestao_compras(
     if not df_vendas.empty and not df_fichas.empty:
         vendas = df_vendas.copy()
         fichas = df_fichas.copy()
-        vendas["Qtd_Vendida"] = vendas["Qtd_Vendida"].apply(to_float)
-        fichas["Qtd_Insumo"] = fichas["Qtd_Insumo"].apply(to_float)
+        vendas["Qtd_Vendida"] = [to_float(v) for v in vendas["Qtd_Vendida"]]
+        fichas["Qtd_Insumo"] = [to_float(v) for v in fichas["Qtd_Insumo"]]
 
         vendas["Codigo_Item_Str"] = vendas["Codigo_Item"].astype(str).str.strip()
         vendas["FDS_Str"] = vendas["FDS_Referencia"].astype(str).str.strip()
@@ -61,7 +62,9 @@ def calcular_sugestao_compras(
 
         vendas_rec = vendas[vendas["FDS_Str"].isin(fds_recentes)]
         explosao = vendas_rec.merge(fichas, on="Codigo_Item_Str", how="inner")
-        explosao["Consumo_Total"] = explosao["Qtd_Vendida"] * explosao["Qtd_Insumo"]
+        explosao["Consumo_Total"] = (
+            explosao["Qtd_Vendida"].astype(float) * explosao["Qtd_Insumo"].astype(float)
+        )
 
         agrupado = explosao.groupby("Codigo_Insumo_Str")["Consumo_Total"].sum()
         for cod_ins, total in agrupado.items():
@@ -115,12 +118,157 @@ def calcular_sugestao_compras(
     return pd.DataFrame(linhas, columns=COLUNAS_SUGESTAO)
 
 
+def _texto_latin1(texto) -> str:
+    """Garante compatibilidade de acentos na fonte padrão Helvetica do FPDF."""
+    return str(texto or "").encode("latin-1", errors="replace").decode("latin-1")
+
+
+def gerar_pdf_compras(
+    df_pedido: pd.DataFrame,
+    qtd_fds_cobertura: int,
+) -> bytes:
+    """
+    Gera a lista de compras em PDF agrupada por fornecedor para abrir direto no WhatsApp.
+    """
+    if df_pedido.empty or "Qtd_Comprar" not in df_pedido.columns:
+        df_ativos = pd.DataFrame(columns=COLUNAS_SUGESTAO)
+    else:
+        df_temp = df_pedido.copy()
+        df_temp["Qtd_Comprar"] = [to_float(v) for v in df_temp["Qtd_Comprar"]]
+        df_ativos = df_temp[df_temp["Qtd_Comprar"] > 0].copy()
+
+    emissao = agora_brasilia().strftime("%d/%m/%Y as %H:%M")
+
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    # Cabeçalho superior
+    pdf.set_fill_color(217, 119, 6)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(
+        0,
+        12,
+        _texto_latin1("CAFOFO DA SISSI - LISTA DE COMPRAS"),
+        border=0,
+        new_x="LMARGIN",
+        new_y="NEXT",
+        align="C",
+        fill=True,
+    )
+
+    pdf.set_text_color(55, 65, 81)
+    pdf.set_font("Helvetica", "I", 9)
+    pdf.cell(
+        0,
+        7,
+        _texto_latin1(
+            f"Emitido em: {emissao} (Brasilia) | Cobertura: {qtd_fds_cobertura} Final(is) de Semana (Sex-Dom)"
+        ),
+        border=0,
+        new_x="LMARGIN",
+        new_y="NEXT",
+        align="C",
+    )
+    pdf.ln(3)
+
+    if df_ativos.empty:
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(17, 24, 39)
+        pdf.cell(
+            0,
+            10,
+            _texto_latin1("Nenhum item precisa ser comprado no momento."),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+        return bytes(pdf.output())
+
+    # Agrupado por Fornecedor para facilitar no mercado/atacadão
+    for fornecedor, grupo in df_ativos.groupby("Fornecedor", sort=False):
+        pdf.set_fill_color(31, 41, 55)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.cell(
+            0,
+            8,
+            _texto_latin1(f"  Fornecedor: {fornecedor} ({len(grupo)} item(ns))"),
+            border=0,
+            new_x="LMARGIN",
+            new_y="NEXT",
+            fill=True,
+        )
+
+        pdf.set_fill_color(229, 231, 235)
+        pdf.set_text_color(17, 24, 39)
+        pdf.set_font("Helvetica", "B", 9)
+        larguras = [10, 62, 26, 30, 62]
+        titulos = ["Ok", "Insumo", "Atual", "Comprar", "Observacao"]
+
+        for w, t in zip(larguras, titulos):
+            align = "L" if t in ("Insumo", "Observacao") else "C"
+            pdf.cell(w, 7, _texto_latin1(t), border=1, align=align, fill=True)
+        pdf.ln()
+
+        for idx, (_, row) in enumerate(grupo.iterrows()):
+            fill = idx % 2 == 1
+            pdf.set_fill_color(249, 250, 251)
+            pdf.set_text_color(17, 24, 39)
+
+            qtd_c = row["Qtd_Comprar"]
+            qtd_fmt = (
+                f"{int(qtd_c)}"
+                if row["Un_Compra"] == "un"
+                else f"{qtd_c:.2f}".replace(".", ",")
+            )
+            compra_txt = f"{qtd_fmt} {row['Un_Compra']}"
+
+            est_a = row["Estoque_Atual"]
+            est_fmt = (
+                f"{int(est_a)}"
+                if row["Un_Estoque"] == "un"
+                else f"{est_a:.2f}".replace(".", ",")
+            )
+            atual_txt = f"{est_fmt} {row['Un_Estoque']}"
+
+            pdf.set_font("Helvetica", "", 9)
+            pdf.cell(larguras[0], 7, "[  ]", border=1, align="C", fill=fill)
+            pdf.cell(
+                larguras[1],
+                7,
+                _texto_latin1(str(row["Insumo"])[:32]),
+                border=1,
+                align="L",
+                fill=fill,
+            )
+            pdf.cell(larguras[2], 7, _texto_latin1(atual_txt), border=1, align="C", fill=fill)
+
+            pdf.set_font("Helvetica", "B", 9)
+            pdf.cell(larguras[3], 7, _texto_latin1(compra_txt), border=1, align="C", fill=fill)
+
+            pdf.set_font("Helvetica", "", 8)
+            pdf.cell(
+                larguras[4],
+                7,
+                _texto_latin1(str(row["Observacao_Compra"])[:36]),
+                border=1,
+                align="L",
+                fill=fill,
+            )
+            pdf.ln()
+
+        pdf.ln(4)
+
+    return bytes(pdf.output())
+
+
 def gerar_excel_compras(
     df_pedido: pd.DataFrame,
     qtd_fds_cobertura: int,
 ) -> bytes:
     """
-    Gera o arquivo .xlsx formatado pronto para impressão ou envio no WhatsApp.
+    Gera o arquivo .xlsx formatado pronto para edição no computador.
     """
     wb = Workbook()
     ws_geral = wb.active
@@ -184,7 +332,7 @@ def gerar_excel_compras(
         df_ativos = pd.DataFrame(columns=COLUNAS_SUGESTAO)
     else:
         df_temp = df_pedido.copy()
-        df_temp["Qtd_Comprar"] = df_temp["Qtd_Comprar"].apply(to_float)
+        df_temp["Qtd_Comprar"] = [to_float(v) for v in df_temp["Qtd_Comprar"]]
         df_ativos = df_temp[df_temp["Qtd_Comprar"] > 0].copy()
 
     for idx, (_, row) in enumerate(df_ativos.iterrows(), start=5):
