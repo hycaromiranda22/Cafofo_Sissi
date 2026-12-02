@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 import gspread
 import pandas as pd
@@ -22,98 +22,166 @@ COLUNAS_INSUMOS = [
     "Estoque_Atual",
     "Estoque_Minimo",
     "Estoque_Ideal",
+    "Custo_Unitario_Ref",
 ]
 
-# Tabela base de preços do cardápio (V1)
+COLUNAS_CARDAPIO_CUSTOS = [
+    "Codigo_Item",
+    "Item_Cardapio",
+    "Categoria_Venda",
+    "Preco_Venda",
+    "Custo_Unitario_Gravado",
+    "Lucro_Unitario_Gravado",
+    "Margem_Percentual",
+    "Ultima_Atualizacao",
+]
+
+COLUNAS_GASTOS_AVULSOS = [
+    "Data",
+    "Semana_Seg_Dom",
+    "Mes_Ref",
+    "Descricao",
+    "Categoria_Gasto",
+    "Qtd_Comprada",
+    "Unidade_Medida",
+    "Valor_Total",
+    "Custo_Por_Unidade",
+    "Observacao",
+]
+
+DIAS_SEMANA_PT = [
+    "Segunda",
+    "Terça",
+    "Quarta",
+    "Quinta",
+    "Sexta",
+    "Sábado",
+    "Domingo",
+]
+
 PRECOS_CARDAPIO: dict[str, float] = {
-    # Lanches
-    "L01": 15.00,  # Smash burguer (1 carne)
-    "L02": 18.00,  # Smash burguer (2 carnes)
-    "L03": 22.00,  # Bofa
-    "L04": 25.00,  # Costeludo
-    "L05": 20.00,  # Fritando nemo
-    "L06": 35.00,  # Me tora
-    "L07": 23.00,  # Mandei smash
-    "L08": 17.00,  # Franguito Silva
-    # Combos Solo
-    "CS01": 45.00,  # Combo Solo - Smash burguer (1 carne)
-    "CS02": 48.00,  # Combo Solo - Smash burguer (2 carnes)
-    "CS03": 52.00,  # Combo Solo - Bofa
-    "CS04": 55.00,  # Combo Solo - Costeludo
-    "CS05": 50.00,  # Combo Solo - Fritando nemo
-    "CS06": 65.00,  # Combo Solo - Me tora
-    "CS07": 53.00,  # Combo Solo - Mandei smash
-    "CS08": 47.00,  # Combo Solo - Franguito Silva
-    # Combos Casal
-    "CC01": 60.00,  # Combo Casal - Smash burguer (1 carne)
-    "CC02": 66.00,  # Combo Casal - Smash burguer (2 carnes)
-    "CC03": 74.00,  # Combo Casal - Bofa
-    "CC04": 80.00,  # Combo Casal - Costeludo
-    "CC05": 70.00,  # Combo Casal - Fritando nemo
-    "CC06": 100.00,  # Combo Casal - Me tora
-    "CC07": 76.00,  # Combo Casal - Mandei smash
-    "CC08": 64.00,  # Combo Casal - Franguito Silva
-    # Combo Kids e Porções
-    "CK01": 20.00,  # Combo Kids
-    "P01": 7.00,    # Batata 200g
-    # Bebidas
-    "B01": 15.00,   # Coca-Cola 2L
-    "B02": 10.00,   # Coca-Cola 1L
-    "B03": 13.00,   # Guaraná 2L
-    "B04": 9.00,    # Guaraná 1L
-    "B05": 10.00,   # Paquera 2L
-    "B06": 7.00,    # H2O 500ml
-    "B07": 3.00,    # Caçulinha 200ml
-    "B08": 5.00,    # Refrigerante Lata 350ml
-    "B09": 6.00,    # Cerveja 473ml
+    "L01": 15.00,
+    "L02": 18.00,
+    "L03": 22.00,
+    "L04": 25.00,
+    "L05": 20.00,
+    "L06": 35.00,
+    "L07": 23.00,
+    "L08": 17.00,
+    "CS01": 45.00,
+    "CS02": 48.00,
+    "CS03": 52.00,
+    "CS04": 55.00,
+    "CS05": 50.00,
+    "CS06": 65.00,
+    "CS07": 53.00,
+    "CS08": 47.00,
+    "CC01": 60.00,
+    "CC02": 66.00,
+    "CC03": 74.00,
+    "CC04": 80.00,
+    "CC05": 70.00,
+    "CC06": 100.00,
+    "CC07": 76.00,
+    "CC08": 64.00,
+    "CK01": 20.00,
+    "P01": 7.00,
+    "B01": 15.00,
+    "B02": 10.00,
+    "B03": 13.00,
+    "B04": 9.00,
+    "B05": 10.00,
+    "B06": 7.00,
+    "B07": 3.00,
+    "B08": 5.00,
+    "B09": 6.00,
 }
 
 
 def formatar_brl(valor: float) -> str:
-    """Formata um número float para moeda brasileira (ex.: R$ 4.068,00)."""
-    texto = f"{valor:,.2f}"
+    negativo = valor < 0
+    texto = f"{abs(valor):,.2f}"
     texto = texto.replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"R$ {texto}"
+    return f"-R$ {texto}" if negativo else f"R$ {texto}"
 
 
 def agora_brasilia() -> datetime:
     return datetime.now(TZ_BR)
 
 
-def calcular_fds_referencia(dt: datetime | None = None) -> str:
-    """
-    Agrupa vendas de sexta (4), sábado (5) e domingo (6) no mesmo ciclo de FDS,
-    ancorado na data da sexta-feira correspondente.
-    """
+def calcular_fds_referencia(dt: datetime | date | None = None) -> str:
     if dt is None:
-        dt = agora_brasilia()
-    dias_desde_sexta = (dt.weekday() - 4) % 7
-    sexta = dt.date() - timedelta(days=dias_desde_sexta)
+        d = agora_brasilia().date()
+    elif isinstance(dt, datetime):
+        d = dt.date()
+    else:
+        d = dt
+    dias_desde_sexta = (d.weekday() - 4) % 7
+    sexta = d - timedelta(days=dias_desde_sexta)
     domingo = sexta + timedelta(days=2)
     return f"FDS {sexta.strftime('%d/%m')} a {domingo.strftime('%d/%m/%Y')}"
 
 
-def chave_ordenacao_fds(fds_str: str) -> datetime:
-    """
-    Extrai a data de domingo (DD/MM/AAAA) de 'FDS DD/MM a DD/MM/AAAA'
-    para garantir ordenação cronológica real mesmo na virada de mês/ano.
-    """
+def calcular_semana_seg_dom(dt: datetime | date | None = None) -> str:
+    if dt is None:
+        d = agora_brasilia().date()
+    elif isinstance(dt, datetime):
+        d = dt.date()
+    else:
+        d = dt
+    segunda = d - timedelta(days=d.weekday())
+    domingo = segunda + timedelta(days=6)
+    return f"Sem {segunda.strftime('%d/%m')} a {domingo.strftime('%d/%m/%Y')}"
+
+
+def calcular_mes_ref(dt: datetime | date | None = None) -> str:
+    if dt is None:
+        d = agora_brasilia().date()
+    elif isinstance(dt, datetime):
+        d = dt.date()
+    else:
+        d = dt
+    return d.strftime("%m/%Y")
+
+
+def chave_ordenacao_fds(periodo_str: str) -> datetime:
     try:
-        parte_final = str(fds_str).strip().split(" a ")[-1].strip()
+        parte_final = str(periodo_str).strip().split(" a ")[-1].strip()
         return datetime.strptime(parte_final, "%d/%m/%Y")
     except Exception:
         return datetime.min
 
 
+def extrair_data_registro(valor_data_hora: str) -> date | None:
+    txt = str(valor_data_hora or "").strip()
+    if not txt:
+        return None
+    parte_data = txt.split(" ")[0].strip()
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(parte_data, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
 def to_float(valor) -> float:
-    """Converte números vindos do Google Sheets (com vírgula ou ponto) com segurança."""
     if valor is None or valor == "":
         return 0.0
     if isinstance(valor, (int, float)):
         if pd.isna(valor):
             return 0.0
         return float(valor)
-    texto = str(valor).strip().replace(",", ".")
+    texto = (
+        str(valor)
+        .replace("R$", "")
+        .replace("%", "")
+        .strip()
+    )
+    if "," in texto and "." in texto:
+        texto = texto.replace(".", "").replace(",", ".")
+    else:
+        texto = texto.replace(",", ".")
     try:
         return float(texto)
     except ValueError:
@@ -121,7 +189,6 @@ def to_float(valor) -> float:
 
 
 def gerar_proximo_codigo_insumo(df_insumos: pd.DataFrame) -> str:
-    """Sugere automaticamente o próximo código disponível (ex.: INS24)."""
     maior = 0
     if not df_insumos.empty and "Codigo" in df_insumos.columns:
         for cod in df_insumos["Codigo"].astype(str):
@@ -131,13 +198,13 @@ def gerar_proximo_codigo_insumo(df_insumos: pd.DataFrame) -> str:
     return f"INS{maior + 1:02d}"
 
 
-def obter_tabela_precos(df_fichas: pd.DataFrame | None = None) -> dict[str, float]:
-    """
-    Retorna o dicionário {Codigo_Item: Preco_Venda}.
-    Se a aba Cardapio_Fichas tiver uma coluna 'Preco_Venda' preenchida no futuro,
-    ela sobrescreve automaticamente o valor padrão.
-    """
+def obter_tabela_precos_e_custos(
+    df_fichas: pd.DataFrame | None = None,
+    df_custos: pd.DataFrame | None = None,
+) -> tuple[dict[str, float], dict[str, float]]:
     precos = dict(PRECOS_CARDAPIO)
+    custos: dict[str, float] = {}
+
     if (
         df_fichas is not None
         and not df_fichas.empty
@@ -149,102 +216,28 @@ def obter_tabela_precos(df_fichas: pd.DataFrame | None = None) -> dict[str, floa
             val = to_float(row["Preco_Venda"])
             if cod and val > 0:
                 precos[cod] = val
+
+    if df_custos is not None and not df_custos.empty and "Codigo_Item" in df_custos.columns:
+        for _, row in df_custos.iterrows():
+            cod = str(row["Codigo_Item"]).strip()
+            if not cod:
+                continue
+            if "Preco_Venda" in df_custos.columns:
+                pv = to_float(row["Preco_Venda"])
+                if pv > 0:
+                    precos[cod] = pv
+            if "Custo_Unitario_Gravado" in df_custos.columns:
+                custos[cod] = round(to_float(row["Custo_Unitario_Gravado"]), 4)
+
+    return precos, custos
+
+
+def obter_tabela_precos(
+    df_fichas: pd.DataFrame | None = None,
+    df_custos: pd.DataFrame | None = None,
+) -> dict[str, float]:
+    precos, _ = obter_tabela_precos_e_custos(df_fichas, df_custos)
     return precos
-
-
-def calcular_resumo_caixa(
-    df_vendas: pd.DataFrame,
-    df_fichas: pd.DataFrame,
-    fds_selecionado: str = "Todos",
-) -> dict:
-    """
-    Calcula os indicadores financeiros e tabelas por categoria/item para o Mini Caixa.
-    """
-    precos = obter_tabela_precos(df_fichas)
-    fds_atual = calcular_fds_referencia()
-
-    cat_map: dict[str, str] = {}
-    if not df_fichas.empty and "Codigo_Item" in df_fichas.columns and "Categoria_Venda" in df_fichas.columns:
-        for _, row in df_fichas[["Codigo_Item", "Categoria_Venda"]].drop_duplicates().iterrows():
-            cat_map[str(row["Codigo_Item"]).strip()] = str(row["Categoria_Venda"]).strip()
-
-    if df_vendas.empty:
-        return {
-            "faturamento_fds_atual": 0.0,
-            "qtd_fds_atual": 0,
-            "faturamento_total": 0.0,
-            "qtd_total": 0,
-            "media_por_fds": 0.0,
-            "lista_fds": [],
-            "df_categorias": pd.DataFrame(columns=["Categoria", "Qtd_Vendida", "Faturamento", "Participacao"]),
-            "df_itens": pd.DataFrame(columns=["Codigo", "Item", "Categoria", "Preco_Unit", "Qtd_Vendida", "Subtotal"]),
-            "faturamento_filtrado": 0.0,
-            "qtd_filtrada": 0,
-        }
-
-    vendas = df_vendas.copy()
-    vendas["Codigo_Str"] = vendas["Codigo_Item"].astype(str).str.strip()
-    vendas["FDS_Str"] = vendas["FDS_Referencia"].astype(str).str.strip()
-    vendas["Qtd_Num"] = [to_float(v) for v in vendas["Qtd_Vendida"]]
-    vendas["Preco_Unit"] = [float(precos.get(c, 0.0)) for c in vendas["Codigo_Str"]]
-    vendas["Subtotal"] = vendas["Qtd_Num"].astype(float) * vendas["Preco_Unit"].astype(float)
-    vendas["Categoria"] = [str(cat_map.get(c, "Outros")) for c in vendas["Codigo_Str"]]
-
-    fat_total = float(vendas["Subtotal"].sum())
-    qtd_total = int(vendas["Qtd_Num"].sum())
-
-    vendas_atual = vendas[vendas["FDS_Str"] == fds_atual]
-    fat_atual = float(vendas_atual["Subtotal"].sum())
-    qtd_atual = int(vendas_atual["Qtd_Num"].sum())
-
-    fds_unicos = sorted(
-        list({f for f in vendas["FDS_Str"].tolist() if f}),
-        key=chave_ordenacao_fds,
-    )
-    media_fds = fat_total / max(1, len(fds_unicos))
-
-    if fds_selecionado != "Todos":
-        vendas_filt = vendas[vendas["FDS_Str"] == fds_selecionado].copy()
-    else:
-        vendas_filt = vendas.copy()
-
-    fat_filtrado = float(vendas_filt["Subtotal"].sum())
-    qtd_filtrado = int(vendas_filt["Qtd_Num"].sum())
-
-    if vendas_filt.empty:
-        df_cat = pd.DataFrame(columns=["Categoria", "Qtd_Vendida", "Faturamento", "Participacao"])
-        df_itens = pd.DataFrame(columns=["Codigo", "Item", "Categoria", "Preco_Unit", "Qtd_Vendida", "Subtotal"])
-    else:
-        df_cat = (
-            vendas_filt.groupby("Categoria", as_index=False)
-            .agg(Qtd_Vendida=("Qtd_Num", "sum"), Faturamento=("Subtotal", "sum"))
-            .sort_values("Faturamento", ascending=False)
-        )
-        df_cat["Qtd_Vendida"] = df_cat["Qtd_Vendida"].astype(int)
-        df_cat["Participacao"] = (
-            (df_cat["Faturamento"] / fat_filtrado * 100).round(1) if fat_filtrado > 0 else 0.0
-        )
-
-        df_itens = (
-            vendas_filt.groupby(["Codigo_Str", "Item_Cardapio", "Categoria", "Preco_Unit"], as_index=False)
-            .agg(Qtd_Vendida=("Qtd_Num", "sum"), Subtotal=("Subtotal", "sum"))
-            .sort_values("Subtotal", ascending=False)
-            .rename(columns={"Codigo_Str": "Codigo", "Item_Cardapio": "Item"})
-        )
-        df_itens["Qtd_Vendida"] = df_itens["Qtd_Vendida"].astype(int)
-
-    return {
-        "faturamento_fds_atual": fat_atual,
-        "qtd_fds_atual": qtd_atual,
-        "faturamento_total": fat_total,
-        "qtd_total": qtd_total,
-        "media_por_fds": media_fds,
-        "lista_fds": fds_unicos,
-        "df_categorias": df_cat,
-        "df_itens": df_itens,
-        "faturamento_filtrado": fat_filtrado,
-        "qtd_filtrada": qtd_filtrado,
-    }
 
 
 @st.cache_resource
@@ -256,9 +249,11 @@ def conectar_planilha():
 
 
 def _ler_aba_sem_cache(nome_aba: str) -> pd.DataFrame:
-    """Lê diretamente da planilha no momento da gravação para evitar saldo desatualizado."""
     sh = conectar_planilha()
-    ws = sh.worksheet(nome_aba)
+    try:
+        ws = sh.worksheet(nome_aba)
+    except Exception:
+        return pd.DataFrame()
     valores = ws.get_all_values()
     if not valores:
         return pd.DataFrame()
@@ -284,11 +279,8 @@ def limpar_cache():
 def registrar_vendas_e_baixar_estoque(
     itens_vendidos: list[dict],
     observacao: str = "",
+    data_lancamento: date | None = None,
 ) -> dict:
-    """
-    Lê o saldo mais recente da planilha, grava as vendas em Historico_Vendas
-    e abate os insumos correspondentes na aba Insumos em lote atômico.
-    """
     df_fichas = _ler_aba_sem_cache("Cardapio_Fichas")
     df_insumos = _ler_aba_sem_cache("Insumos")
 
@@ -299,8 +291,9 @@ def registrar_vendas_e_baixar_estoque(
     df_insumos["Estoque_Atual"] = [to_float(v) for v in df_insumos["Estoque_Atual"]]
 
     agora = agora_brasilia()
-    data_hora_str = agora.strftime("%d/%m/%Y %H:%M:%S")
-    fds_ref = calcular_fds_referencia(agora)
+    data_base = data_lancamento if data_lancamento is not None else agora.date()
+    data_hora_str = f"{data_base.strftime('%d/%m/%Y')} {agora.strftime('%H:%M:%S')}"
+    fds_ref = calcular_fds_referencia(data_base)
 
     linhas_vendas = []
     consumo_por_insumo: dict[str, float] = {}
@@ -355,14 +348,49 @@ def registrar_vendas_e_baixar_estoque(
     return consumo_por_insumo
 
 
+def registrar_gasto_avulso(
+    data_gasto: date,
+    descricao: str,
+    categoria_gasto: str,
+    qtd_comprada: float,
+    unidade_medida: str,
+    valor_total: float,
+    observacao: str = "",
+) -> float:
+    desc = descricao.strip()
+    if not desc:
+        raise ValueError("Informe a descrição do gasto ou insumo menor.")
+    if valor_total <= 0:
+        raise ValueError("O valor total pago deve ser maior que zero.")
+
+    qtd = max(0.0, float(qtd_comprada))
+    custo_unit = round(valor_total / qtd, 6) if qtd > 0 else round(valor_total, 2)
+
+    linha = [
+        data_gasto.strftime("%d/%m/%Y"),
+        calcular_semana_seg_dom(data_gasto),
+        calcular_mes_ref(data_gasto),
+        desc,
+        categoria_gasto,
+        qtd,
+        unidade_medida.strip() or "un",
+        round(float(valor_total), 2),
+        custo_unit,
+        observacao.strip(),
+    ]
+
+    sh = conectar_planilha()
+    ws = sh.worksheet("Gastos_Avulsos")
+    ws.append_row(linha, value_input_option="RAW")
+    limpar_cache()
+    return custo_unit
+
+
 def registrar_entrada_mercadorias(
     entradas: list[dict],
     fornecedor: str,
     observacao: str = "",
 ) -> int:
-    """
-    Lê o saldo mais recente, registra compras em Historico_Compras e soma ao Estoque_Atual.
-    """
     df_insumos = _ler_aba_sem_cache("Insumos")
     df_insumos["Estoque_Atual"] = [to_float(v) for v in df_insumos["Estoque_Atual"]]
     df_insumos["Codigo_Str"] = df_insumos["Codigo"].astype(str).str.strip()
@@ -417,10 +445,6 @@ def salvar_alteracoes_insumos(
     df_original: pd.DataFrame,
     df_editado: pd.DataFrame,
 ) -> int:
-    """
-    Atualiza APENAS as células realmente modificadas pelo usuário na aba Insumos,
-    sem usar ws.clear() e sem sobrescrever linhas que não foram alteradas.
-    """
     df_atual_planilha = _ler_aba_sem_cache("Insumos")
     if df_atual_planilha.empty:
         raise ValueError("A aba 'Insumos' está vazia na planilha.")
@@ -440,7 +464,12 @@ def salvar_alteracoes_insumos(
     }
 
     campos_texto = ["Fornecedor"]
-    campos_numericos = ["Estoque_Atual", "Estoque_Minimo", "Estoque_Ideal"]
+    campos_numericos = [
+        "Estoque_Atual",
+        "Estoque_Minimo",
+        "Estoque_Ideal",
+        "Custo_Unitario_Ref",
+    ]
 
     celulas_atualizar = []
     linhas_alteradas = set()
@@ -468,8 +497,8 @@ def salvar_alteracoes_insumos(
         for col_nome in campos_numericos:
             if col_nome not in cabecalho or col_nome not in df_editado.columns:
                 continue
-            val_old = round(to_float(row_old.get(col_nome, 0)), 3)
-            val_new = round(to_float(row_new.get(col_nome, 0)), 3)
+            val_old = round(to_float(row_old.get(col_nome, 0)), 4)
+            val_new = round(to_float(row_new.get(col_nome, 0)), 4)
             if val_new != val_old:
                 col_idx = cabecalho.index(col_nome) + 1
                 celulas_atualizar.append(
@@ -482,6 +511,216 @@ def salvar_alteracoes_insumos(
         limpar_cache()
 
     return len(linhas_alteradas)
+
+
+def salvar_custos_cardapio(
+    df_original: pd.DataFrame,
+    df_editado: pd.DataFrame,
+) -> int:
+    df_atual = _ler_aba_sem_cache("Cardapio_Custos")
+    if df_atual.empty:
+        raise ValueError("A aba 'Cardapio_Custos' não foi encontrada ou está vazia.")
+
+    sh = conectar_planilha()
+    ws = sh.worksheet("Cardapio_Custos")
+    cabecalho = ws.row_values(1)
+
+    mapa_linha = {
+        str(row["Codigo_Item"]).strip(): idx + 2
+        for idx, row in df_atual.iterrows()
+    }
+    orig_map = {
+        str(row["Codigo_Item"]).strip(): row
+        for _, row in df_original.iterrows()
+    }
+
+    agora_str = agora_brasilia().strftime("%d/%m/%Y %H:%M")
+    celulas_atualizar = []
+    itens_alterados = 0
+
+    for _, row_new in df_editado.iterrows():
+        cod = str(row_new["Codigo_Item"]).strip()
+        if cod not in mapa_linha or cod not in orig_map:
+            continue
+
+        row_old = orig_map[cod]
+        preco_old = round(to_float(row_old.get("Preco_Venda", 0)), 2)
+        custo_old = round(to_float(row_old.get("Custo_Unitario_Gravado", 0)), 2)
+
+        preco_new = round(to_float(row_new.get("Preco_Venda", 0)), 2)
+        custo_new = round(to_float(row_new.get("Custo_Unitario_Gravado", 0)), 2)
+
+        if preco_new != preco_old or custo_new != custo_old:
+            linha_sheet = mapa_linha[cod]
+            lucro_new = round(preco_new - custo_new, 2)
+            margem_new = round((lucro_new / preco_new * 100), 1) if preco_new > 0 else 0.0
+
+            atualizacoes = {
+                "Preco_Venda": preco_new,
+                "Custo_Unitario_Gravado": custo_new,
+                "Lucro_Unitario_Gravado": lucro_new,
+                "Margem_Percentual": margem_new,
+                "Ultima_Atualizacao": agora_str,
+            }
+            for col_nome, valor in atualizacoes.items():
+                if col_nome in cabecalho:
+                    col_idx = cabecalho.index(col_nome) + 1
+                    celulas_atualizar.append(
+                        gspread.Cell(row=linha_sheet, col=col_idx, value=valor)
+                    )
+            itens_alterados += 1
+
+    if celulas_atualizar:
+        ws.update_cells(celulas_atualizar, value_input_option="RAW")
+        limpar_cache()
+
+    return itens_alterados
+
+
+def recalcular_custos_pela_ficha(
+    df_insumos: pd.DataFrame,
+    df_fichas: pd.DataFrame,
+    df_custos: pd.DataFrame,
+) -> pd.DataFrame:
+    custo_ins_map = {
+        str(r["Codigo"]).strip(): to_float(r.get("Custo_Unitario_Ref", 0))
+        for _, r in df_insumos.iterrows()
+    }
+
+    custo_item_map: dict[str, float] = {}
+    if not df_fichas.empty:
+        for _, r in df_fichas.iterrows():
+            cod_item = str(r["Codigo_Item"]).strip()
+            cod_ins = str(r["Codigo_Insumo"]).strip()
+            qtd = to_float(r["Qtd_Insumo"])
+            custo_item_map[cod_item] = custo_item_map.get(cod_item, 0.0) + (
+                qtd * custo_ins_map.get(cod_ins, 0.0)
+            )
+
+    df_calc = df_custos.copy()
+    novos_custos = []
+    novos_lucros = []
+    novas_margens = []
+
+    for _, r in df_calc.iterrows():
+        cod = str(r["Codigo_Item"]).strip()
+        pv = round(to_float(r["Preco_Venda"]), 2)
+        custo_ficha = round(custo_item_map.get(cod, 0.0), 2)
+        custo_final = custo_ficha if custo_ficha > 0 else round(to_float(r["Custo_Unitario_Gravado"]), 2)
+        lucro = round(pv - custo_final, 2)
+        margem = round((lucro / pv * 100), 1) if pv > 0 else 0.0
+
+        novos_custos.append(custo_final)
+        novos_lucros.append(lucro)
+        novas_margens.append(margem)
+
+    df_calc["Custo_Unitario_Gravado"] = novos_custos
+    df_calc["Lucro_Unitario_Gravado"] = novos_lucros
+    df_calc["Margem_Percentual"] = novas_margens
+    return df_calc
+
+
+def preparar_base_analitica(
+    df_vendas: pd.DataFrame,
+    df_fichas: pd.DataFrame,
+    df_custos: pd.DataFrame,
+    df_gastos: pd.DataFrame,
+) -> dict:
+    precos_map, custos_map = obter_tabela_precos_e_custos(df_fichas, df_custos)
+
+    cat_map: dict[str, str] = {}
+    if not df_fichas.empty and "Codigo_Item" in df_fichas.columns and "Categoria_Venda" in df_fichas.columns:
+        for _, row in df_fichas[["Codigo_Item", "Categoria_Venda"]].drop_duplicates().iterrows():
+            cat_map[str(row["Codigo_Item"]).strip()] = str(row["Categoria_Venda"]).strip()
+
+    colunas_vendas_enriq = [
+        "Data",
+        "Data_Str",
+        "Dia_Semana",
+        "Dia_Num",
+        "Semana_Seg_Dom",
+        "Mes_Ref",
+        "FDS_Referencia",
+        "Codigo_Item",
+        "Item_Cardapio",
+        "Categoria",
+        "Qtd_Vendida",
+        "Preco_Unit",
+        "Custo_Unit",
+        "Lucro_Unit",
+        "Faturamento",
+        "Custo_Total",
+        "Lucro_Bruto",
+    ]
+
+    if df_vendas.empty:
+        df_v = pd.DataFrame(columns=colunas_vendas_enriq)
+    else:
+        rows_v = []
+        hoje = agora_brasilia().date()
+        for _, r in df_vendas.iterrows():
+            qtd = to_float(r.get("Qtd_Vendida", 0))
+            if qtd <= 0:
+                continue
+            dt_reg = extrair_data_registro(r.get("Data_Hora", "")) or hoje
+            cod = str(r.get("Codigo_Item", "")).strip()
+            nome = str(r.get("Item_Cardapio", "")).strip()
+            cat = cat_map.get(cod, "Outros")
+            pv = float(precos_map.get(cod, 0.0))
+            cu = float(custos_map.get(cod, 0.0))
+            lu = round(pv - cu, 4)
+            fat = round(qtd * pv, 2)
+            ct = round(qtd * cu, 2)
+            lb = round(fat - ct, 2)
+
+            rows_v.append(
+                {
+                    "Data": dt_reg,
+                    "Data_Str": dt_reg.strftime("%d/%m/%Y"),
+                    "Dia_Semana": DIAS_SEMANA_PT[dt_reg.weekday()],
+                    "Dia_Num": dt_reg.weekday(),
+                    "Semana_Seg_Dom": calcular_semana_seg_dom(dt_reg),
+                    "Mes_Ref": calcular_mes_ref(dt_reg),
+                    "FDS_Referencia": str(r.get("FDS_Referencia", "")).strip(),
+                    "Codigo_Item": cod,
+                    "Item_Cardapio": nome,
+                    "Categoria": cat,
+                    "Qtd_Vendida": qtd,
+                    "Preco_Unit": pv,
+                    "Custo_Unit": cu,
+                    "Lucro_Unit": lu,
+                    "Faturamento": fat,
+                    "Custo_Total": ct,
+                    "Lucro_Bruto": lb,
+                }
+            )
+        df_v = pd.DataFrame(rows_v, columns=colunas_vendas_enriq)
+
+    if df_gastos.empty:
+        df_g = pd.DataFrame(columns=COLUNAS_GASTOS_AVULSOS + ["Data_Obj"])
+    else:
+        df_g = df_gastos.copy()
+        df_g["Valor_Total"] = [to_float(v) for v in df_g["Valor_Total"]]
+        df_g["Qtd_Comprada"] = [to_float(v) for v in df_g["Qtd_Comprada"]]
+        df_g["Custo_Por_Unidade"] = [to_float(v) for v in df_g["Custo_Por_Unidade"]]
+        df_g["Data_Obj"] = [
+            extrair_data_registro(d) or agora_brasilia().date() for d in df_g["Data"]
+        ]
+        df_g["Semana_Seg_Dom"] = [
+            str(s).strip() or calcular_semana_seg_dom(d)
+            for s, d in zip(df_g["Semana_Seg_Dom"], df_g["Data_Obj"])
+        ]
+        df_g["Mes_Ref"] = [
+            str(m).strip() or calcular_mes_ref(d)
+            for m, d in zip(df_g["Mes_Ref"], df_g["Data_Obj"])
+        ]
+
+    return {
+        "df_vendas": df_v,
+        "df_gastos": df_g,
+        "precos_map": precos_map,
+        "custos_map": custos_map,
+    }
 
 
 def cadastrar_novo_insumo(novo: dict):
@@ -512,6 +751,7 @@ def cadastrar_novo_insumo(novo: dict):
         to_float(novo["Estoque_Atual"]),
         to_float(novo["Estoque_Minimo"]),
         to_float(novo["Estoque_Ideal"]),
+        to_float(novo.get("Custo_Unitario_Ref", 0.0)),
     ]
     ws.append_row(linha, value_input_option="RAW")
     limpar_cache()
